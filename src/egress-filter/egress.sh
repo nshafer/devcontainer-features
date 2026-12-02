@@ -56,6 +56,9 @@ DNS_SERVERS="${EGRESS_DNS_SERVERS:-$DNS_SERVERS}"
 LOCAL_NETWORKS="${EGRESS_LOCAL_NETWORKS:-$LOCAL_NETWORKS}"
 UPSTREAM_PROXY="${EGRESS_UPSTREAM_PROXY:-$UPSTREAM_PROXY}"
 FILTER_FILE=/etc/devcontainer/egress-filter/allow.regex
+# The host:port entries, as patterns on the whole request URL. A separate file because dstdom_regex
+# sees the host alone, and the port is the whole point of these entries.
+PORT_FILTER_FILE=/etc/devcontainer/egress-filter/allow-port.regex
 PROXY_CONF=/etc/devcontainer/egress-filter/squid.conf
 SOURCES_FILE=/etc/devcontainer/egress-filter/sources.txt
 # Every source, concatenated in merge order with a header before each one. allow.regex is what the
@@ -146,6 +149,51 @@ cidr_to_regex() {
         fi
     done
     echo "$re\$"
+}
+
+# Ends in :digits. A regex in the host half is refused in to_port_regex, not here, so the entry
+# still leaves the host list instead of becoming a pattern that can never match.
+PORT_ENTRY='^[^#[:space:]]+:[0-9]+$'
+
+# Comments and blanks out, one bare entry per line. Both lists go through this before they are
+# split into host entries and host:port entries.
+clean_entries() {
+    sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d'
+}
+
+# host:port -> one url_regex line, for a bare name or a leading-dot name.
+#
+# squid matches url_regex against the whole URL. A CONNECT has the form host:port, and a plain HTTP
+# request has the form http://host:port/path. The optional scheme covers both. The port is required,
+# so the entry opens that port and no other. The proxy writes a default port out of a URL, so
+# host:80 matches CONNECT only, and plain HTTP on 80 needs the bare host.
+to_port_regex() {
+    local line host port escaped
+    while IFS= read -r line; do
+        host="${line%:*}"
+        port="$(( 10#${line##*:} ))"
+        case "$host" in
+            "" | *[\\^\$\(\[]*)
+                warn "a port needs a host name, not a pattern: $line (left out)"
+                continue ;;
+        esac
+        if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+            warn "not a port: $line (left out)"
+            continue
+        fi
+        escaped="${host#.}"
+        escaped="${escaped//./\\.}"
+        case "$host" in
+            .*) echo "^([a-z][a-z0-9+.-]*://)?([^/:@]*\\.)?${escaped}:${port}(/|\$)" ;;
+            *)  echo "^([a-z][a-z0-9+.-]*://)?${escaped}:${port}(/|\$)" ;;
+        esac
+    done
+}
+
+# The placeholder is not an entry, so it does not count.
+port_pattern_count() {
+    [ -r "$PORT_FILTER_FILE" ] || { echo 0; return; }
+    grep -cv 'egress-filter\.invalid' "$PORT_FILTER_FILE"
 }
 
 available_presets() {
@@ -267,10 +315,29 @@ build_list() {
         echo "local:    $lnets (by address, through the proxy as well)" >> "$SOURCES_FILE"
     fi
 
-    to_regex < "$tmp" | sort -u > "$merged"
+    # host:port entries go to their own file. A deny without a port takes the host off every port,
+    # and a deny with a port takes off that port only.
+    local hosts ports deny_hosts="" deny_ports=""
+    hosts="$(clean_entries < "$tmp" | grep -Ev "$PORT_ENTRY")"
+    ports="$(clean_entries < "$tmp" | grep -E "$PORT_ENTRY" | sort -u)"
+    if [ -n "$DENY" ]; then
+        deny_hosts="$(echo "$DENY" | tr ',' '\n' | clean_entries | grep -Ev "$PORT_ENTRY")"
+        deny_ports="$(echo "$DENY" | tr ',' '\n' | clean_entries | grep -E "$PORT_ENTRY")"
+    fi
+    if [ -n "$ports" ]; then
+        local entry kept=""
+        while IFS= read -r entry; do
+            grep -Fxq -- "$entry" <<< "$deny_ports" && continue
+            grep -Fxq -- "${entry%:*}" <<< "$deny_hosts" && continue
+            kept="$kept$entry"$'\n'
+        done <<< "$ports"
+        ports="$kept"
+    fi
+
+    echo "$hosts" | to_regex | sort -u > "$merged"
 
     if [ -n "$DENY" ]; then
-        echo "$DENY" | tr ',' '\n' | to_regex | sort -u > "$denied"
+        echo "$deny_hosts" | to_regex | sort -u > "$denied"
         # Removes the exact patterns the deny list generates, so denying a host you also allowed
         # takes it out, and denying something never allowed is a no-op rather than an error.
         comm -23 "$merged" "$denied" > "$tmp" && mv "$tmp" "$merged"
@@ -287,10 +354,16 @@ build_list() {
     install -d "$(dirname "$FILTER_FILE")"
     mv "$merged" "$FILTER_FILE"
     chmod 0644 "$FILTER_FILE"
+    # Never empty. squid refuses to start on an acl that names an empty file, and squid.conf names
+    # this file even when no list has a port, so that a port added to the global list later takes
+    # effect on a reload. The placeholder names a reserved domain and port 0, which no request has.
+    printf '%s' "$ports" | sed '/^$/d' | to_port_regex | sort -u > "$PORT_FILTER_FILE"
+    [ -s "$PORT_FILTER_FILE" ] || echo '^egress-filter\.invalid:0$' > "$PORT_FILTER_FILE"
+    chmod 0644 "$PORT_FILTER_FILE"
     chmod 0644 "$ALLOWLIST_FILE" 2>/dev/null
     rm -f "$tmp" "$denied" 2>/dev/null
 
-    log "allowlist rebuilt: $(wc -l < "$FILTER_FILE") patterns"
+    log "allowlist rebuilt: $(wc -l < "$FILTER_FILE") patterns, $(port_pattern_count) with a port"
 }
 
 # Where this proxy sends what it cannot reach itself, as a bare host:port. Empty means "reach it
@@ -401,7 +474,10 @@ http_access allow allowed_dst"
             [ -n "$lnet" ] && direct="${direct}acl direct_dst dst $lnet
 "
         done <<< "$(local_networks 2>/dev/null)"
-        [ -n "$direct" ] && direct="${direct}always_direct allow direct_dst
+        # Loopback too. The loopback of the parent is another machine, so a request for it there
+        # reaches the wrong host, or gets a 403 from a list that cannot name this container.
+        direct="${direct}acl direct_dst dst 127.0.0.0/8 ::1
+always_direct allow direct_dst
 "
         upstream="$upstream
 ${direct}never_direct allow all"
@@ -425,6 +501,11 @@ $http_port
 $clients
 http_access deny !proxy_clients
 http_access deny manager
+
+# A host:port entry names its port, so it comes before the port rules below. Rebuilt by build_list
+# and re-read on \`squid -k reconfigure\`, like the allowlist.
+acl allowed_port_dst url_regex -i "$PORT_FILTER_FILE"
+http_access allow allowed_port_dst
 
 # CONNECT opens a blind tunnel, so the ports it may open are worth naming. Everything else keeps
 # the ports a proxy has any business forwarding.
@@ -1475,6 +1556,9 @@ status() {
 
     printf '  %-14s %s patterns (%s)\n' "allowlist" \
         "$( [ -r "$FILTER_FILE" ] && wc -l < "$FILTER_FILE" || echo 0 )" "$ALLOWLIST_FILE"
+    local nports
+    nports="$(port_pattern_count)"
+    [ "$nports" -gt 0 ] && printf '  %-14s %s host:port entries\n' "" "$nports"
     [ -r "$SOURCES_FILE" ] && sed 's/^/                 /' "$SOURCES_FILE"
 
 }

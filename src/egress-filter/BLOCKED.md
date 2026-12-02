@@ -83,6 +83,9 @@ are two lists, and the difference matters:
 A bare name allows that host only: `example.com`. A leading dot also allows the subdomains:
 `.github.com`. One for each line.
 
+A bare name allows ports 80 and 443 only. For any other port, ask for the host and the port
+together, in the form that `egress-denied` prints: `api.example.com:8443`.
+
 A good request looks like this:
 
 > I need `registry.npmjs.org` allowed, so that I can install the dependencies. `npm ci` fails with

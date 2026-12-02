@@ -155,7 +155,15 @@ One host for each line. A `#` starts a comment.
 | ------------------ | ----------------------------------------------------- |
 | `example.com`      | That host only.                                       |
 | `.github.com`      | `github.com` and every subdomain of it.               |
+| `api.example.com:8443` | That host on port 8443 only.                      |
+| `.example.com:8443` | `example.com` and every subdomain of it, on port 8443 only. |
 | ` ^.*\.example\.com$ ` | A regular expression passes through as it is.     |
+
+**A host without a port allows ports 80 and 443 only.** An HTTPS request to any other port gets a
+403, even when the host is on the list. Add the port to the entry for each port that you need. An
+entry with a port opens that port and no other, so `api.example.com:8443` does not also allow 443.
+A regular expression cannot take a port. `deny` takes both forms: a host without a port removes the
+host from every port, and a host with a port removes that port only.
 
 ### Presets
 

@@ -33,6 +33,30 @@ check "deny overrides allow for the same host" bash -c '
         && { echo "denied host is still on the list"; exit 1; }
     code=$(fetch www.iana.org); echo "  www.iana.org=$code"; [ "$code" != 200 ]'
 
+# A host without a port opens 80 and 443 only, so a host:port entry is the one way to another port.
+# A listener on loopback answers both ports, so a 403 can only come from the proxy.
+check "a host:port entry opens that port, and no other" bash -c '
+    cd /tmp
+    python3 -m http.server 9101 --bind 127.0.0.1 >/dev/null 2>&1 & a=$!
+    python3 -m http.server 9102 --bind 127.0.0.1 >/dev/null 2>&1 & b=$!
+    sleep 1
+    via() { timeout 10 curl --noproxy "" -s -o /dev/null -w "%{http_code}" -x http://127.0.0.1:8888 "$@" || true; }
+    # curl puts the answer to a CONNECT in http_connect, and http_code stays 000 when it is refused.
+    tunnel() { timeout 10 curl --noproxy "" -s -o /dev/null -w "%{http_connect}" -p -x http://127.0.0.1:8888 "$1" || true; }
+    get=$(via http://127.0.0.1:9101/); tun=$(tunnel http://127.0.0.1:9101/)
+    other=$(via http://127.0.0.1:9102/); othertun=$(tunnel http://127.0.0.1:9102/)
+    kill $a $b
+    echo "  9101 GET=$get CONNECT=$tun, 9102 GET=$other CONNECT=$othertun"
+    [ "$get" = 200 ] && [ "$tun" = 200 ] && [ "$other" = 403 ] && [ "$othertun" = 403 ]'
+
+check "host:port entries stay out of the host list, and deny takes one off" bash -c '
+    f=/etc/devcontainer/egress-filter/allow-port.regex
+    cat "$f"
+    grep -qF "example\\.net:8443" "$f"      || { echo "no .example.net:8443"; exit 1; }
+    ! grep -qF "example\\.org" "$f"         || { echo "the denied host:port is still there"; exit 1; }
+    ! grep -q ":[0-9]" /etc/devcontainer/egress-filter/allow.regex \
+        || { echo "a host:port entry went into allow.regex"; exit 1; }'
+
 check "localNetworks=off leaves no local subnet in the chain" bash -c '
     for net in $(ip -4 route show scope link | awk "\$1 ~ /\\// { print \$1 }"); do
         iptables -S DEVCONTAINER_EGRESS | grep -q -- "-d $net -j ACCEPT" \

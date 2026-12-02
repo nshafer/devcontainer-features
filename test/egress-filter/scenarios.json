@@ -5,8 +5,8 @@
     "features": {
       "egress-filter": {
         "baseline": false,
-        "allow": "example.com,.iana.org",
-        "deny": ".iana.org",
+        "allow": "example.com,.iana.org,127.0.0.1:9101,.example.net:8443,www.example.org:8443",
+        "deny": ".iana.org,www.example.org:8443",
         "allowDns": false,
         "proxyPort": "8888",
         "localNetworks": "off"

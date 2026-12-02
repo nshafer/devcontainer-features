@@ -17,10 +17,11 @@ fi
 
 # squid writes one line per request, and the feature's logformat puts the URL last:
 #   04/Sep/2026:11:22:33 +0000 127.0.0.1 TCP_DENIED/403 3966 HIER_NONE/- CONNECT example.com:443
-# A CONNECT names host:port and a GET names a full URL, so both get trimmed back to the host.
+# A CONNECT names host:port and a GET names a full URL, so both get trimmed back to the host. A port
+# other than 80 or 443 stays, because a bare host does not open it and the entry must name it.
 denied=$(grep -E ' [A-Z_]+/403 ' "$LOG" 2>/dev/null \
          | awk '{ print $NF }' \
-         | sed -e 's|^[a-zA-Z][a-zA-Z0-9+.-]*://||' -e 's|/.*||' -e 's|:[0-9]*$||' \
+         | sed -e 's|^[a-zA-Z][a-zA-Z0-9+.-]*://||' -e 's|/.*||' -e 's/:\(80\|443\)$//' \
          | grep -v '^$' | sort | uniq -c | sort -rn)
 
 if [ -z "$denied" ]; then
@@ -40,3 +41,4 @@ echo "  their machine   ~/.config/egress-filter/allowlist.txt   applies within ~
 echo "  this repo       .devcontainer/egress-allow.txt          needs a container restart"
 echo ""
 echo "A leading dot allows subdomains too: .github.com"
+echo "A host with a port allows that port only: api.example.com:8443"
