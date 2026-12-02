@@ -16,7 +16,7 @@ Blocks all outbound network traffic from the container, except to the hosts on a
 | Options Id | Description | Type | Default Value |
 |-----|-----|-----|-----|
 | presets | Built-in host lists to allow, comma separated. Available: debian, ubuntu, alpine, npm, hex, elixir, go, python, rust, github, githubcopilot, gitlab, docker, claude, tidewave. An unknown name gives a warning that lists the valid names. | string | - |
-| allow | More hosts to allow, comma separated. A leading dot also allows the subdomains: '.github.com,pypi.org'. | string | - |
+| allow | More hosts to allow, comma separated. A leading dot also allows the subdomains. A port after the host allows that port only: '.github.com,pypi.org,api.example.com:8443'. | string | - |
 | deny | Hosts to remove from the merged allowlist, comma separated. Applied last, so it overrides the global list, the project list, the presets and the baseline. | string | - |
 | baseline | Allow the hosts that VS Code itself needs: the marketplace, the extension CDNs and the update hosts. Without them, the server cannot install extensions, and the attach can hang. | boolean | true |
 | projectAllowlist | Where the project list is in the container. A glob, because the entrypoint of a feature is not told the workspace folder. Read one time at container start, because the remote user can write the repository. Read the README. | string | /workspaces/*/.devcontainer/egress-allow.txt |
@@ -184,7 +184,15 @@ One host for each line. A `#` starts a comment.
 | ------------------ | ----------------------------------------------------- |
 | `example.com`      | That host only.                                       |
 | `.github.com`      | `github.com` and every subdomain of it.               |
+| `api.example.com:8443` | That host on port 8443 only.                      |
+| `.example.com:8443` | `example.com` and every subdomain of it, on port 8443 only. |
 | ` ^.*\.example\.com$ ` | A regular expression passes through as it is.     |
+
+**A host without a port allows ports 80 and 443 only.** An HTTPS request to any other port gets a
+403, even when the host is on the list. Add the port to the entry for each port that you need. An
+entry with a port opens that port and no other, so `api.example.com:8443` does not also allow 443.
+A regular expression cannot take a port. `deny` takes both forms: a host without a port removes the
+host from every port, and a host with a port removes that port only.
 
 ### Presets
 
