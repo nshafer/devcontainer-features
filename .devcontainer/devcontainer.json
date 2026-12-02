@@ -28,6 +28,9 @@
     "./src/egress-filter": {
       "presets": "debian,npm,github,docker,claude"
     },
+    "./src/tidewave": {
+      "port": 9005
+    },
 
     // `devcontainer features test` needs a Docker daemon, and it needs the daemon to see this
     // container's filesystem: the harness applies each feature's mounts, and those name paths in
