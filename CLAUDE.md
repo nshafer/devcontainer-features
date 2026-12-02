@@ -129,6 +129,9 @@ change needs no bump, because the docs job runs anyway.
   wrapper that prefers the home copy, because a persisted `/home` volume hides what the image put in `$HOME`.
 - The Alpine branch (`libgcc`, `libstdc++`, `ripgrep`) comes from the upstream feature and is
   untested here.
+- `su -l` clears the environment, so the install script passes the proxy variables through by
+  name. Docker gives a build the proxy from `~/.docker/config.json`. In this dev container that
+  proxy is the only way out, and without it the installer fails to connect to `claude.ai`.
 
 ## persist-homedir
 
@@ -258,6 +261,17 @@ change needs no bump, because the docs job runs anyway.
 - **`upstreamProxy: auto` reads PID 1**, not this script's environment. `/etc/environment` names
   this proxy, so a second `egress.sh up` from a shell would chain the proxy to itself. The feature
   detects a self-chain and drops it.
+- **Each proxy needs its own `unique_hostname`.** squid writes the name into `Via` and refuses a
+  request that carries its own name, as a forwarding loop. With the fixed name `egress-filter` on
+  both sides, the outer proxy refused every request of the inner one with a 403. The log shows
+  `TCP_MISS/403` with `HIER_NONE`, not `TCP_DENIED`, and the cache log says
+  `Forwarding loop detected`.
+- **A host without a port opens 80 and 443 only**, because `CONNECT` is limited to those ports.
+  A `host:port` entry goes into `allow-port.regex` as a `url_regex` that the proxy reads before
+  the port rules. The URL of a `CONNECT` is `host:port`, and the URL of plain HTTP is
+  `http://host:port/path`. The file is never empty, because `squid.conf` names it always and squid
+  does not start on an empty file. So a port added to the global list applies on a reload.
+- **Loopback never goes to the parent proxy.** The loopback of the parent is another machine.
 - **Busybox `wget` does not survive a chained pair of proxies.** It cannot do TLS through a proxy,
   so it sends `GET https://host/...` instead of `CONNECT`. One proxy answers that. A parent proxy
   refuses it. Everything that sends `CONNECT` is fine.
