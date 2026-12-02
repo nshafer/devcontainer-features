@@ -44,8 +44,16 @@ if command -v apk >/dev/null 2>&1; then
     apk add --no-cache libgcc libstdc++ ripgrep
 fi
 
+# su -l starts a clean environment, so the proxy of the build is gone in there. Docker passes a
+# proxy from ~/.docker/config.json to the build as these variables. Where egress is filtered, a
+# direct connection fails, so the variables go through by name.
+PROXY_ENV=""
+for var in HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY http_proxy https_proxy no_proxy all_proxy; do
+    [ -n "${!var:-}" ] && PROXY_ENV="$PROXY_ENV $var=$(printf '%q' "${!var}")"
+done
+
 echo "==> claude: running the native installer as $USERNAME"
-su -l "$USERNAME" -c "curl -fsSL https://claude.ai/install.sh | bash -s '$VERSION'"
+su -l "$USERNAME" -c "${PROXY_ENV:+export$PROXY_ENV; }curl -fsSL https://claude.ai/install.sh | bash -s '$VERSION'"
 
 LAUNCHER="$USER_HOME/.local/bin/claude"
 if [ ! -e "$LAUNCHER" ]; then
